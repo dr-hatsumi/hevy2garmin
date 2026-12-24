@@ -96,12 +96,38 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
      scheduled_date TEXT,
      PRIMARY KEY (hevy_routine_id, schedule_id)
    )`,
+  // The workout photos put on a Garmin activity (#237). Web only; Python never
+  // uploaded photos. One row per workout and photo URL, naming the activity it
+  // went to, so a sync or Resync uploads only what that activity lacks.
+  `CREATE TABLE IF NOT EXISTS synced_media (
+     hevy_id TEXT NOT NULL,
+     media_url TEXT NOT NULL,
+     garmin_activity_id TEXT,
+     uploaded_at TIMESTAMPTZ DEFAULT NOW(),
+     PRIMARY KEY (hevy_id, media_url)
+   )`,
+  // The exercises and sets of each workout (#918), so a page can show what was lifted without
+  // asking Hevy again. Web only. `exercises` holds the names Hevy uses, without the notes.
+  `CREATE TABLE IF NOT EXISTS hevy_workouts (
+     hevy_id TEXT PRIMARY KEY,
+     title TEXT,
+     start_time TIMESTAMPTZ,
+     end_time TIMESTAMPTZ,
+     routine_id TEXT,
+     exercises JSONB NOT NULL DEFAULT '[]',
+     hevy_updated_at TEXT,
+     saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     deleted_in_hevy_at TIMESTAMPTZ
+   )`,
 ];
 
-/** The nine tables the Python bootstrap creates; the CI empty-database job asserts on them. */
+/**
+ * Every table the web app creates: the nine the Python bootstrap creates,
+ * synced_media and hevy_workouts. The CI empty-database job asserts on them.
+ */
 export const SCHEMA_TABLES = [
   "synced_workouts", "sync_log", "hr_cache", "pending_uploads", "platform_credentials",
-  "custom_mappings", "app_cache", "synced_routines", "routine_schedules",
+  "custom_mappings", "app_cache", "synced_routines", "routine_schedules", "synced_media", "hevy_workouts",
 ] as const;
 
 /** A raw-SQL runner: postgres.js `client.unsafe(text)`. */

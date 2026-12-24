@@ -453,11 +453,11 @@ def build_preserved_payload(synth_payload: dict, existing: dict) -> dict | None:
     return {"activityId": synth_payload.get("activityId"), "exerciseSets": out}
 
 
-def _apply_name_and_description(client, activity_id, hevy_workout) -> None:
+def _apply_name_and_description(client, activity_id, hevy_workout, weight_unit="kg") -> None:
     """Rename a Garmin activity to the Hevy title and set its exercise description."""
     title = hevy_workout.get("title", "Workout")
     rename_activity(client, activity_id, title)
-    desc = generate_description(hevy_workout)
+    desc = generate_description(hevy_workout, weight_unit=weight_unit)
     note = "synced by hevy2garmin"
     if not desc.rstrip().endswith(note):
         desc = f"{desc}\n{note}"
@@ -478,6 +478,7 @@ def attempt_merge(
     activity_types: set[str] | None = None,
     watch_strategy: str = "replace",
     preserve_watch_timing: bool = True,
+    weight_unit: str = "kg",
 ) -> MergeResult:
     """Try to merge Hevy exercise data into a matching Garmin activity.
 
@@ -489,6 +490,13 @@ def attempt_merge(
     if _circuit_breaker_tripped():
         return MergeResult(merged=False, fallback_reason="Circuit breaker: too many PUT failures")
 
+    # Activities the ledger already maps to another Hevy workout: never merge a
+    # back-to-back session into a sibling's own upload (#796).
+    try:
+        known_ids = database.known_garmin_activity_ids(exclude_hevy_id=hevy_workout.get("id"))
+    except Exception:  # noqa: BLE001  # a ledger read failure must not block the merge attempt
+        known_ids = set()
+
     # Find matching activity
     match = find_matching_garmin_activity(
         client,
@@ -496,6 +504,7 @@ def attempt_merge(
         overlap_threshold=overlap_threshold,
         max_drift_minutes=max_drift_minutes,
         activity_types=activity_types,
+        exclude_activity_ids=known_ids,
     )
     if not match:
         return MergeResult(merged=False, fallback_reason="No matching Garmin activity found")
@@ -527,7 +536,7 @@ def attempt_merge(
             manufacturer,
         )
         try:
-            _apply_name_and_description(client, activity_id, hevy_workout)
+            _apply_name_and_description(client, activity_id, hevy_workout, weight_unit)
         except Exception as e:  # noqa: BLE001  # best-effort Garmin step; the merge result does not depend on it
             logger.warning("Rename/description failed for %s: %s", activity_id, e)
         return MergeResult(merged=True, activity_id=activity_id)
@@ -645,7 +654,7 @@ def attempt_merge(
 
     # Rename + set description
     try:
-        _apply_name_and_description(client, activity_id, hevy_workout)
+        _apply_name_and_description(client, activity_id, hevy_workout, weight_unit)
     except Exception as e:  # noqa: BLE001  # best-effort Garmin step; the merge result does not depend on it
         logger.warning("Rename/description failed after merge for %s: %s", activity_id, e)
         # Non-fatal, sets were already pushed

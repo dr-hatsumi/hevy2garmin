@@ -407,6 +407,7 @@ def sync_one_workout(
     merge_preserve_watch_timing = cfg.get("merge_preserve_watch_timing", True)
     description_enabled = cfg.get("description_enabled", True)
     hr_fusion_on = cfg.get("hr_fusion", {}).get("enabled", True)
+    weight_unit = (cfg.get("display_units") or {}).get("weight", "kg")
 
     merge_forced_fresh = False
     merge_delete_id = None
@@ -422,6 +423,7 @@ def sync_one_workout(
             activity_types=merge_activity_types,
             watch_strategy=merge_watch_strategy,
             preserve_watch_timing=merge_preserve_watch_timing,
+            weight_unit=weight_unit,
         )
         if merge_result.merged:
             fit_stats = _estimate_fit_stats(workout)
@@ -511,6 +513,7 @@ def sync_one_workout(
                 activity_types=merge_activity_types,
                 watch_strategy="merge",
                 preserve_watch_timing=merge_preserve_watch_timing,
+                weight_unit=weight_unit,
             )
             if fallback.merged:
                 fit_stats = _estimate_fit_stats(workout)
@@ -580,7 +583,15 @@ def sync_one_workout(
 
         existing_id = None
         uploaded = False
-        exclude_ids = [merge_delete_id] if merge_delete_id else None
+        # Exclude the watch copy this run will delete, plus every activity the
+        # ledger already maps to another Hevy workout, so a back-to-back session
+        # is not mistaken for "already on Garmin" (#796).
+        exclude_ids: list[int | str] = [merge_delete_id] if merge_delete_id else []
+        try:
+            exclude_ids += merge_store.known_garmin_activity_ids(exclude_hevy_id=wid)
+        except Exception as exc:  # noqa: BLE001  # a ledger read failure must not block the upload
+            logger.debug("  Could not read known activity ids from the ledger: %s", exc)
+        exclude_ids = exclude_ids or None
         if start_time and not force_upload and not merge_forced_fresh:
             existing_id = find_activity_by_start_time(
                 garmin_client,
@@ -595,7 +606,10 @@ def sync_one_workout(
             sync_method = "upload_fallback" if merge_mode else "upload"
             desc = (
                 generate_description(
-                    workout, calories=result.get("calories"), avg_hr=result.get("avg_hr")
+                    workout,
+                    calories=result.get("calories"),
+                    avg_hr=result.get("avg_hr"),
+                    weight_unit=weight_unit,
                 )
                 if description_enabled
                 else ""
@@ -684,6 +698,7 @@ def sync_one_workout(
                     workout,
                     calories=result.get("calories"),
                     avg_hr=result.get("avg_hr"),
+                    weight_unit=weight_unit,
                 )
                 set_description(garmin_client, activity_id, desc)
 
